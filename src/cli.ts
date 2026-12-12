@@ -12,7 +12,7 @@ usage: draftr <command> <file> [options]
   tidy   <file.excalidraw>                       recover the graph from a messy file and re-lay it out
   render <file.excalidraw>                       offline render -> .svg (+ .png)
   icons  [query]                                 search the icon library (no query: counts)
-  trace  <trace.json | timeline.json>            OTLP / Jaeger / Zipkin trace or speedwagon timeline -> sequence diagram
+  trace  <trace.json | trace.ndjson>             OTLP / Jaeger / Zipkin trace -> sequence diagram
   diff   <before> <after>                        one diagram of what changed (graph .json, .mmd or .excalidraw)
   pr     --base <ref> [--head <ref>]             diff every diagram a PR touches (+ --extract) -> SVGs + report.md
   extract <${Object.keys(EXTRACTORS).join('|')}> <dir>        read code -> graph .json + diagram
@@ -137,7 +137,7 @@ async function main() {
     case 'trace': {
       const res = await buildTrace(src, { ...buildOpts, traceId: opt('--trace-id'), internal: flag('--internal') });
       for (const n of res.notes) console.error(n);
-      const files = await write(opt('-o', '--out') ?? stem.replace(/\.(otlp|jaeger|zipkin|timeline)$/, ''), res.file, res.svg);
+      const files = await write(opt('-o', '--out') ?? stem.replace(/\.(otlp|jaeger|zipkin)$/, ''), res.file, res.svg);
       show(res.report);
       console.error(`wrote ${files.join(', ')}`);
       return res.report.ok ? 0 : 1;

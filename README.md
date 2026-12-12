@@ -123,8 +123,6 @@ Mermaid `flowchart` / `graph` and `sequenceDiagram` in, laid-out editable Excali
 
 The sequence diagram of what actually happened, not what the design doc says. Give it a distributed trace (OpenTelemetry OTLP JSON or collector NDJSON, Tempo, Jaeger, Zipkin) and it draws the calls between services, with each reply's status and duration. Databases, queues and third parties are named from span attributes, and a message through Kafka goes via the topic. Repeated identical calls collapse into `×N`, which is how an N+1 query shows up, and failed spans are highlighted.
 
-It also reads [speedwagon](https://github.com/scrawl-labs/speedwagon)'s `incident_timeline` output: deploys and alert state changes, per service, in time order.
-
 > "draw trace 5b8efff7 from traces.json and tell me where the time went"
 
 #### 🔍 `lint_diagram`
@@ -450,7 +448,7 @@ Colors live in one file: [`src/theme.ts`](https://github.com/scrawl-labs/draftr/
 - [x] Incremental layout — keep the boxes a human moved in Excalidraw, re-lay out only the rest
 - [x] Code → graph extractors (module dependencies, HTTP routes, DB schema)
 - [x] PR bot: before/after diagram of the changed flow on every pull request
-- [x] Traces → sequence diagrams (OpenTelemetry, and [speedwagon](https://github.com/scrawl-labs/speedwagon)'s incident timelines)
+- [x] Traces → sequence diagrams (OpenTelemetry, Jaeger, Zipkin)
 - [x] draw.io output
 - [x] tldraw output
 - [x] Publish to npm

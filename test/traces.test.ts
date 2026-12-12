@@ -52,20 +52,8 @@ describe('traces -> sequence', () => {
     ]);
   });
 
-  it('speedwagon incident timelines: alerts and annotations over time, per service', () => {
-    const { sequence, notes } = traceToSequence(readText('test/fixtures/traces/incident.timeline.json'));
-    expect(msgs(sequence)).toEqual([
-      'annotations -> s:checkout: 02:58 deploy checkout v2.14',
-      'grafana -> s:checkout: 03:04 CheckoutLatencyHigh (Normal → Pending)',
-      'grafana -> s:checkout: 03:09 CheckoutLatencyHigh (Pending → Alerting) !',
-      'grafana -> s:payment: 03:11 PaymentErrors5xx !',
-      'grafana -> s:checkout: 03:40 CheckoutLatencyHigh (Alerting → Normal) ~',
-    ]);
-    expect(notes.join(' ')).toMatch(/42 min/);
-  });
-
   it('builds lint-clean diagrams and rejects things that are not traces', async () => {
-    for (const f of ['checkout.otlp.json', 'login.jaeger.json', 'incident.timeline.json']) {
+    for (const f of ['checkout.otlp.json', 'login.jaeger.json']) {
       const r = await buildTrace(readText(`test/fixtures/traces/${f}`));
       expect(r.report.issues.filter((i) => i.severity === 'error'), f).toEqual([]);
     }

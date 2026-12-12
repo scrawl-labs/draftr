@@ -64,7 +64,8 @@ runs:
         while IFS= read -r line; do line="$(echo "$line" | xargs)"; [ -n "$line" ] && args+=(--extract "$line"); done <<< "$EXTRACT"
         while IFS= read -r line; do line="$(echo "$line" | xargs)"; [ -n "$line" ] && args+=(--paths "$line"); done <<< "$PATHS"
         if [ -n "$COMMAND" ]; then $COMMAND "${args[@]}"; else npx -y "@scrawl-labs/draftr@$VERSION" "${args[@]}"; fi
-        n=$(ls "$RUNNER_TEMP/draftr-pr"/*.diff.svg 2>/dev/null | wc -l | tr -d ' ')
+        # find, not ls: with no diff SVGs, ls exits 2 and pipefail fails the step
+        n=$(find "$RUNNER_TEMP/draftr-pr" -maxdepth 1 -name '*.diff.svg' | wc -l | tr -d ' ')
         echo "changed=$n" >> "$GITHUB_OUTPUT"
 
     - name: Publish the previews
