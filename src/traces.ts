@@ -1,5 +1,5 @@
 // Traces -> sequence diagrams. Reads OpenTelemetry (OTLP JSON, including collector file-exporter
-// NDJSON and Tempo's `batches`), Jaeger and Zipkin traces, and speedwagon's incident timelines.
+// NDJSON and Tempo's `batches`), Jaeger and Zipkin traces.
 //
 // A trace becomes the call sequence between services: a client span whose server span lives in another
 // service is a request, its end is the reply (with status and duration); calls to databases, queues and
@@ -119,7 +119,7 @@ export function readSpans(input: unknown): Span[] {
   }
   if (docs.some((d) => d?.resourceSpans || d?.batches)) return fromOtlp(docs);
   if (docs.some((d) => d?.data?.[0]?.spans || (d?.spans && d?.processes))) return docs.flatMap(fromJaeger);
-  throw new Error('not a trace: expected OTLP JSON (resourceSpans), Jaeger (data[].spans), Zipkin v2 (array of spans) or a speedwagon timeline');
+  throw new Error('not a trace: expected OTLP JSON (resourceSpans), Jaeger (data[].spans), Zipkin v2 (array of spans)');
 }
 
 // ---------- spans -> sequence ----------
@@ -167,8 +167,6 @@ interface Call { to: { id: string; label: string; kind: Kind }; label: string; a
 type Item = { call: Call } | { self: { label: string; error: boolean } };
 
 export function traceToSequence(input: unknown, opts: TraceOptions = {}): TraceResult {
-  const timeline = asTimeline(input);
-  if (timeline) return timelineToSequence(timeline, opts);
   const all = readSpans(input);
   if (!all.length) throw new Error('the trace has no spans');
   const byTrace = new Map<string, Span[]>();
@@ -257,53 +255,4 @@ export function traceToSequence(input: unknown, opts: TraceOptions = {}): TraceR
   const errors = spans.filter((s) => s.error).length;
   if (errors) notes.push(`${errors} span${errors > 1 ? 's' : ''} with errors (highlighted)`);
   return { sequence: { type: 'sequence', title: `${short(root.name, 60)} (${fmtMs(dur)})`, participants: plist, messages }, notes };
-}
-
-// ---------- speedwagon incident timelines ----------
-
-interface TimelineEvent { time: string; type: string; severity: string; title: string; detail?: string | null; dashboard?: string | null; tags?: string[] }
-
-function asTimeline(input: unknown): TimelineEvent[] | undefined {
-  let d: Json = input;
-  if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return undefined; } }
-  const list = Array.isArray(d?.timeline) ? d.timeline : undefined;
-  return list && list.every((e: Json) => e && typeof e.time === 'string' && typeof e.title === 'string') ? list : undefined;
-}
-
-/** What an event is about: a service/app/job label if the alert has one, else its dashboard. */
-function subjectOf(e: TimelineEvent): string {
-  const tag = (k: string) => e.tags?.find((t) => t.startsWith(`${k}=`))?.slice(k.length + 1);
-  return tag('service') ?? tag('app') ?? tag('job') ?? tag('deployment') ?? tag('namespace') ?? (e.dashboard ? `dashboard ${e.dashboard}` : 'system');
-}
-
-export function timelineToSequence(events: TimelineEvent[], opts: TraceOptions = {}): TraceResult {
-  if (!events.length) throw new Error('the timeline has no events');
-  const max = opts.maxMessages ?? 80;
-  const sorted = [...events].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-  const t0 = Date.parse(sorted[0].time);
-  const hhmm = (t: string) => new Date(t).toISOString().slice(11, 16);
-  const participants = new Map<string, { id: string; label: string; kind: Kind }>();
-  const add = (id: string, label: string, kind: Kind) => { if (!participants.has(id)) participants.set(id, { id, label, kind }); return id; };
-  const alerting = 'grafana';
-  const messages: NonNullable<SequenceInput['messages']> = [];
-  let last = '';
-  for (const e of sorted) {
-    const from = e.type === 'annotation' ? add('annotations', 'Annotations', 'note') : add(alerting, 'Grafana alerting', 'external');
-    const subj = subjectOf(e);
-    const to = add(`s:${subj.replace(/[^A-Za-z0-9_\-:.]/g, '_')}`, subj, 'service');
-    const detail = e.detail && e.type === 'alert_state_change' ? ` (${e.detail})` : '';
-    const label = `${hhmm(e.time)} ${short(e.title, 40)}${detail}`;
-    const key = `${from}|${to}|${e.title}|${e.severity}`;
-    if (key === last) continue; // the same alert re-reported
-    last = key;
-    messages.push({ from, to, label, style: e.severity === 'resolved' ? 'dashed' : 'solid', ...(e.severity === 'critical' ? { highlight: true } : {}) });
-    if (messages.length >= max) break;
-  }
-  const span = Date.parse(sorted[sorted.length - 1].time) - t0;
-  const crit = sorted.filter((e) => e.severity === 'critical').length;
-  const mins = Math.round(span / 60_000);
-  const notes = [`${events.length} timeline events over ${mins < 120 ? `${mins} min` : `${(mins / 60).toFixed(1)} h`}, ${messages.length} drawn`];
-  if (crit) notes.push(`${crit} critical (highlighted)`);
-  const day = sorted[0].time.slice(0, 10);
-  return { sequence: { type: 'sequence', title: `Incident timeline ${day} (UTC)`, participants: [...participants.values()], messages }, notes };
 }
