@@ -1,0 +1,36 @@
+name: npm deprecate
+
+# Mark a published version as deprecated on npm (Actions → npm deprecate → Run workflow).
+# npm keeps the version installable but warns anyone who installs it. An empty message
+# un-deprecates it. Uses the same NPM_TOKEN secret as release.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version or range to deprecate, e.g. 0.3.0
+        required: true
+      message:
+        description: Shown to anyone who installs it (empty = un-deprecate)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  deprecate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: npm deprecate
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          npm deprecate "@scrawl-labs/draftr@${VERSION}" "${MESSAGE}"
+          npm view "@scrawl-labs/draftr@${VERSION}" version deprecated
