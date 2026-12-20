@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { build, extract, findRoutes, findSchema, type GraphInput } from '../src/index.js';
 import { root } from './helpers.js';
@@ -40,6 +43,24 @@ describe('extract deps', () => {
     expect(labels(graph).sort()).toEqual(['db', 'routes', 'src']);
     const small = extract('deps', F('express'), { maxNodes: 3 }).graph;
     expect(small.nodes.length).toBeLessThanOrEqual(3);
+  });
+
+  it('finds the tsconfig above the folder being read (extract deps src/)', () => {
+    const e = edgeSet(extract('deps', F('express/src'), { allEdges: true }).graph);
+    expect(e).toContain('m:server.ts -> m:log.ts'); // '@/log' via ../tsconfig.json paths
+  });
+
+  it('folds whole subtrees, smallest first, instead of cutting every branch at one depth', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'draftr-fold-'));
+    const put = (p: string, text: string) => { mkdirSync(join(dir, p, '..'), { recursive: true }); writeFileSync(join(dir, p), text); };
+    for (let i = 0; i < 30; i++) put(`app/api/r${i}/route.ts`, "import { db } from '../../../lib/db0';\n");
+    for (let i = 0; i < 20; i++) put(`lib/db${i}.ts`, 'export const db = 1;\n');
+    for (let i = 0; i < 20; i++) put(`components/c${i}.ts`, "import { db } from '../lib/db0';\n");
+    put('app/page.ts', "import '../components/c0';\n");
+    const { graph } = extract('deps', dir);
+    expect(graph.nodes.map((n) => n.label).sort()).toEqual(['app', 'app/api', 'components', 'lib']);
+    expect(graph.nodes.find((n) => n.label === 'app/api')!.caption).toBe('30 files');
+    expect(graph.nodes.find((n) => n.label === 'app')!.caption).toBe('1 file');
   });
 
   it('reads Python (absolute, relative, "from . import") and Go packages', () => {
