@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describeDiff, diffGraphs, diffModel, isDiagramSource, readGraph, type GraphDiff } from './diff.js';
+import { describeDiff, diffGraphs, diffModel, focusDiff, isDiagramSource, readGraph, type GraphDiff } from './diff.js';
 import { extract, EXTRACTORS, type ExtractorName } from './extract/index.js';
 import { graphModel } from './model.js';
 import { modelToSvg } from './model-svg.js';
@@ -94,7 +94,8 @@ export async function prReport(opts: PrOptions): Promise<PrReport> {
         const [kind, ...rest] = spec.split(':');
         const path = rest.join(':') || '.';
         if (!(kind in EXTRACTORS)) throw new Error(`unknown extractor "${kind}" in "${spec}" (use ${Object.keys(EXTRACTORS).join(', ')})`);
-        const run = (root: string) => { try { return extract(kind as ExtractorName, join(root, path)).graph; } catch { return undefined; } };
+        // no cap on routes here: with a cap, one new endpoint pushes another past it, which reads as "removed"
+        const run = (root: string) => { try { return extract(kind as ExtractorName, join(root, path), kind === 'routes' ? { maxNodes: Infinity } : {}).graph; } catch { return undefined; } };
         pairs.push({ name: `${kind} of ${path}`, source: spec, before: run(tmp), after: run(headTmp ?? cwd) });
       }
     } finally {
@@ -111,7 +112,7 @@ export async function prReport(opts: PrOptions): Promise<PrReport> {
   const url = (f: string) => (!opts.imageBase ? f : opts.imageBase.includes('{file}') ? opts.imageBase.replace('{file}', f) : `${opts.imageBase.replace(/\/?$/, '/')}${f}`);
   for (const p of pairs) {
     if (!p.before && !p.after) continue;
-    const diff = diffGraphs(p.before, p.after);
+    const diff = focusDiff(diffGraphs(p.before, p.after));
     if (diff.same) { unchanged.push(p.name); continue; }
     const stem = slug(p.name);
     const files: PrItem['files'] = { diff: `${stem}.diff.svg` };
@@ -128,7 +129,7 @@ export async function prReport(opts: PrOptions): Promise<PrReport> {
   const lines = [MARKER, '### 🗺️ Diagram changes', ''];
   if (!items.length) lines.push('No diagram changes in this pull request.');
   for (const it of items) {
-    lines.push(`#### \`${it.name}\``, '', `${describeDiff(it.diff)}. Green = added, red = removed, amber = changed.`, '', `![${it.name} diff](${url(it.files.diff)})`, '');
+    lines.push(`#### \`${it.name}\``, '', `${describeDiff(it.diff)}. Green = added, red = removed, amber = changed.${it.diff.hidden ? ` Showing what changed and what it connects to; ${it.diff.hidden} unchanged boxes left out.` : ''}`, '', `![${it.name} diff](${url(it.files.diff)})`, '');
     if (it.files.before || it.files.after) {
       lines.push('<details><summary>Before / after</summary>', '', '| Before | After |', '| --- | --- |',
         `| ${it.files.before ? `![before](${url(it.files.before)})` : '*(new)*'} | ${it.files.after ? `![after](${url(it.files.after)})` : '*(deleted)*'} |`, '', '</details>', '');

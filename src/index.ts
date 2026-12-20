@@ -25,7 +25,7 @@ export type { ExcalidrawDoc, ExElement, Scene } from './types.js';
 export type { DiagramModel, DNode, DEdge, DGroup } from './model.js';
 export { THEME } from './theme.js';
 export { traceToSequence, readSpans, type TraceOptions, type TraceResult, type Span } from './traces.js';
-export { diffGraphs, diffModel, describeDiff, readGraph, readGraphFile, isDiagramSource, DIFF_HUES, type GraphDiff, type Change } from './diff.js';
+export { diffGraphs, diffModel, describeDiff, focusDiff, readGraph, readGraphFile, isDiagramSource, DIFF_HUES, type GraphDiff, type Change } from './diff.js';
 export { prReport, globToRegExp, MARKER as PR_MARKER, type PrOptions, type PrReport, type PrItem } from './pr.js';
 export { extract, extractDeps, extractRoutes, extractSchema, findRoutes, findSchema, EXTRACTORS, type ExtractorName, type ExtractOptions, type Extracted, type Route, type Table, type ForeignKey } from './extract/index.js';
 export { applyPins, pinsFromExcalidraw, previousFromExcalidraw, routeEdges, type KeepMode, type Pin, type Previous } from './incremental.js';
