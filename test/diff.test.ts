@@ -95,3 +95,27 @@ describe('draftr pr', () => {
     expect(sh('worktree', 'list').trim().split('\n')).toHaveLength(1); // temporary checkouts cleaned up
   }, 60_000);
 });
+
+describe('draftr pr on a big project', () => {
+  it('adding one endpoint to 70 shows exactly that, zoomed in on it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'draftr-pr-big-'));
+    const sh = (...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+    sh('init', '-q', '-b', 'main'); sh('config', 'user.email', 't@t'); sh('config', 'user.name', 't');
+    const route = (name: string) => {
+      mkdirSync(join(dir, 'src/app/api', name), { recursive: true });
+      writeFileSync(join(dir, 'src/app/api', name, 'route.ts'), 'export async function GET() {}\n');
+    };
+    for (let i = 0; i < 70; i++) route(`r${String(i).padStart(2, '0')}`);
+    sh('add', '-A'); sh('commit', '-q', '-m', 'base');
+    sh('checkout', '-q', '-b', 'feature');
+    route('a-new-one');
+    sh('add', '-A'); sh('commit', '-q', '-m', 'feature');
+
+    const r = await prReport({ base: 'main', extract: ['routes:src'], out: join(dir, '.out'), cwd: dir });
+    expect(r.items).toHaveLength(1);
+    expect(describeDiff(r.items[0].diff)).toBe('+1 box, +1 arrow'); // nothing "removed" by a cap
+    expect(r.items[0].diff.graph.nodes.length).toBeLessThan(10); // zoomed in on the change
+    expect(r.items[0].diff.hidden).toBeGreaterThan(50);
+    expect(r.markdown).toMatch(/unchanged boxes left out/);
+  }, 60_000);
+});

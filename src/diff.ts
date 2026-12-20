@@ -22,6 +22,8 @@ export interface GraphDiff {
   summary: { nodes: Record<Exclude<Change, 'same'>, number>; edges: Record<Exclude<Change, 'same'>, number> };
   /** Nothing changed. */
   same: boolean;
+  /** Set by focusDiff: how many unchanged boxes were left out of the drawing. */
+  hidden?: number;
 }
 
 export const DIFF_HUES: Record<Change, Hue> = {
@@ -113,6 +115,34 @@ export function diffGraphs(before: GraphInput | undefined, after: GraphInput | u
   const same = !Object.values(summary.nodes).some(Boolean) && !Object.values(summary.edges).some(Boolean);
   if (!out.nodes.length) out.nodes = EMPTY.nodes;
   return { graph: out, nodes, edges, summary, same };
+}
+
+/**
+ * On a big graph the change is a speck. Keep the boxes that changed, the ends of every arrow that
+ * changed, and their direct neighbours; leave the rest out (counted in `hidden`).
+ */
+export function focusDiff(d: GraphDiff, max = 40): GraphDiff {
+  const nodes = d.graph.nodes;
+  if (nodes.length <= max || d.same) return d;
+  const edges = d.graph.edges ?? [];
+  // neighbours of boxes that changed, not of every arrow end: a new route's arrow starts at the shared
+  // client box, and everything hangs off that one
+  const changed = new Set(Object.entries(d.nodes).filter(([, c]) => c !== 'same').map(([id]) => id));
+  const keep = new Set(changed);
+  edges.forEach((e, i) => { if (d.edges[i] !== 'same') { keep.add(e.from); keep.add(e.to); } });
+  for (const e of edges) { if (changed.has(e.from)) keep.add(e.to); if (changed.has(e.to)) keep.add(e.from); }
+  const kept = edges.map((e, i) => ({ e, c: d.edges[i] })).filter(({ e }) => keep.has(e.from) && keep.has(e.to));
+  const groups = d.graph.groups ?? [];
+  const usedGroups = new Set<string>();
+  const parentOf = new Map(groups.map((g) => [g.id, g.parent]));
+  for (const n of nodes) for (let g = keep.has(n.id) ? n.group : undefined; g; g = parentOf.get(g)) usedGroups.add(g);
+  return {
+    ...d,
+    graph: { ...d.graph, nodes: nodes.filter((n) => keep.has(n.id)), edges: kept.map(({ e }) => e), groups: groups.filter((g) => usedGroups.has(g.id)) },
+    nodes: Object.fromEntries(Object.entries(d.nodes).filter(([id]) => keep.has(id))),
+    edges: kept.map(({ c }) => c),
+    hidden: nodes.length - keep.size,
+  };
 }
 
 /** "+2 boxes, −1 arrow, 1 label changed" */
