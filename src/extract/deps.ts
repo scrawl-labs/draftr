@@ -3,7 +3,7 @@
 // are folded into directories until the diagram stays readable. Import cycles are highlighted.
 import { existsSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
-import { basename, join, posix } from 'node:path';
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import type { GraphInput } from '../schema.js';
 import { idOf, stripComments, walk, type SourceFile } from './files.js';
 
@@ -63,6 +63,31 @@ export function importsOf(f: SourceFile, types = true): string[] {
   return [...new Set(out)];
 }
 
+type CompilerOptions = { baseUrl?: string; paths?: Record<string, string[]> };
+
+/** Nearest tsconfig.json / jsconfig.json at or above `start` (up to the repository root), with one level of `extends`. */
+function findTsconfig(start: string): { options: CompilerOptions; dir: string } {
+  for (let dir = start, i = 0; i < 8; i++) {
+    for (const name of ['tsconfig.json', 'jsconfig.json']) {
+      const file = join(dir, name);
+      if (!existsSync(file)) continue;
+      const json = readJsonLoose(file) ?? {};
+      let options: CompilerOptions = json.compilerOptions ?? {};
+      let optionsDir = dir;
+      // paths/baseUrl inherited from a relative "extends" (e.g. tsconfig.base.json)
+      if ((!options.paths && !options.baseUrl) && typeof json.extends === 'string' && json.extends.startsWith('.')) {
+        const base = resolve(dir, json.extends.endsWith('.json') ? json.extends : `${json.extends}.json`);
+        const parent = existsSync(base) ? readJsonLoose(base)?.compilerOptions : undefined;
+        if (parent?.paths || parent?.baseUrl) { options = parent; optionsDir = dirname(base); }
+      }
+      return { options, dir: optionsDir };
+    }
+    if (existsSync(join(dir, '.git')) || dirname(dir) === dir) break;
+    dir = dirname(dir);
+  }
+  return { options: {}, dir: start };
+}
+
 interface Resolver { file: (from: SourceFile, spec: string) => string | undefined; pkg: (from: SourceFile, spec: string) => string | undefined }
 
 function readJsonLoose(p: string): any { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -80,9 +105,11 @@ function resolver(root: string, files: SourceFile[]): Resolver {
     for (const e of exts.slice(1)) if (have.has(`${p}/index${e}`)) return `${p}/index${e}`;
     return undefined;
   };
-  // tsconfig/jsconfig "paths" and "baseUrl"
-  const cfg = ['tsconfig.json', 'jsconfig.json'].map((n) => join(root, n)).filter(existsSync).map(readJsonLoose)[0]?.compilerOptions ?? {};
-  const baseUrl: string = cfg.baseUrl ?? '.';
+  // tsconfig/jsconfig "paths" and "baseUrl". The config usually sits at the repository root, above the
+  // folder being read (extract deps src/), so look upwards; targets are relative to the config's folder.
+  const { options: cfg, dir: cfgDir } = findTsconfig(resolve(root));
+  const toRoot = (p: string) => relative(resolve(root), p).split(sep).join('/');
+  const baseAbs = resolve(cfgDir, cfg.baseUrl ?? '.');
   const paths: Record<string, string[]> = cfg.paths ?? {};
   // go.mod module path
   const gomod = existsSync(join(root, 'go.mod')) ? /^module\s+(\S+)/m.exec(readFileSync(join(root, 'go.mod'), 'utf8'))?.[1] : undefined;
@@ -98,9 +125,11 @@ function resolver(root: string, files: SourceFile[]): Resolver {
           const hit = star < 0 ? spec === pat : spec.startsWith(pat.slice(0, star)) && spec.endsWith(pat.slice(star + 1));
           if (!hit) continue;
           const mid = star < 0 ? '' : spec.slice(star, spec.length - (pat.length - star - 1));
-          for (const t of targets) { const r = tryFile(posix.join(baseUrl, t.replace('*', mid))); if (r) return r; }
+          // paths targets are relative to baseUrl, or to the config's folder when there is none
+          const from = cfg.baseUrl ? baseAbs : cfgDir;
+          for (const t of targets) { const r = tryFile(toRoot(resolve(from, t.replace('*', mid)))); if (r) return r; }
         }
-        if (cfg.baseUrl) return tryFile(posix.join(baseUrl, spec));
+        if (cfg.baseUrl) return tryFile(toRoot(resolve(baseAbs, spec)));
         return undefined;
       }
       if (from.rel.endsWith('.py')) {
@@ -207,9 +236,32 @@ export function extractDeps(root: string, opts: DepsOptions = {}): Extracted {
   let mode: 'file' | 'dir' = opts.by === 'dir' ? 'dir' : opts.by === 'file' ? 'file' : allUnits.length <= maxNodes ? 'file' : 'dir';
   let depth = opts.depth ?? maxDepth;
   let unitOf = (u: string) => u;
-  if (mode === 'dir') {
-    if (!opts.depth) while (depth > 1 && new Set(allUnits.map((u) => fold(u, depth))).size > maxNodes) depth--;
-    unitOf = (u) => fold(u, depth);
+  if (mode === 'dir' && opts.depth) unitOf = (u) => fold(u, depth);
+  else if (mode === 'dir') {
+    // Fold whole subtrees, smallest first, until the count fits: app/api/* becomes one "app/api" box
+    // instead of a box per one-file route folder. (Cutting every branch at one depth leaves those
+    // one-file boxes next to a few huge ones such as components/ and lib/.)
+    const target = Math.min(maxNodes, 24);
+    const home = new Map(allUnits.map((u) => [u, dirOf(u)]));
+    const within = (d: string, a: string) => d === a || d.startsWith(a + '/');
+    for (;;) {
+      const dirs = [...new Set(home.values())];
+      if (dirs.length <= target) break;
+      // every folder that holds two or more of the current boxes is a candidate
+      const cands = new Map<string, { boxes: number; files: number }>();
+      for (const d of dirs) {
+        for (let a = d; a !== '.' && a; a = a.includes('/') ? a.slice(0, a.lastIndexOf('/')) : '.') cands.set(a, { boxes: 0, files: 0 });
+      }
+      for (const [a, c] of cands) {
+        c.boxes = dirs.filter((d) => within(d, a)).length;
+        c.files = [...home.values()].filter((d) => within(d, a)).length;
+      }
+      const pick = [...cands].filter(([, c]) => c.boxes >= 2)
+        .sort((x, y) => x[1].files - y[1].files || y[0].split('/').length - x[0].split('/').length || x[0].localeCompare(y[0]))[0];
+      if (!pick) break;
+      for (const [u, d] of home) if (within(d, pick[0])) home.set(u, pick[0]);
+    }
+    unitOf = (u) => home.get(u) ?? dirOf(u);
   }
   if (mode === 'file' && allUnits.every((u) => u.endsWith('/'))) mode = 'dir'; // pure Go: packages already
 
@@ -252,7 +304,7 @@ export function extractDeps(root: string, opts: DepsOptions = {}): Extracted {
   const nodeId = (u: string) => `m:${idOf(u)}`;
   const nodes: GraphInput['nodes'] = units.map((u) => ({
     id: nodeId(u), label: label(u), kind: 'service' as const,
-    caption: mode === 'dir' ? `${allUnits.filter((x) => unitOf(x) === u).length} ${allUnits.some((x) => x.endsWith('/')) ? 'packages' : 'files'}` : (u.endsWith('/') ? 'package' : false as const),
+    caption: mode === 'dir' ? (() => { const n = allUnits.filter((x) => unitOf(x) === u).length; const go = allUnits.some((x) => x.endsWith('/')); return `${n} ${go ? (n === 1 ? 'package' : 'packages') : (n === 1 ? 'file' : 'files')}`; })() : (u.endsWith('/') ? 'package' : false as const),
     icon: mode === 'dir' ? 'folder' : 'file',
     ...(groupOf.has(u) ? { group: groupOf.get(u) } : {}),
   }));
@@ -269,7 +321,7 @@ export function extractDeps(root: string, opts: DepsOptions = {}): Extracted {
   }
 
   const kept = [...adj.values()].reduce((n, s) => n + s.size, 0);
-  const notes: string[] = [`${files.length} files → ${units.length} ${mode === 'dir' ? `directories (depth ${depth})` : 'files'}, ${kept} dependencies`
+  const notes: string[] = [`${files.length} files → ${units.length} ${mode === 'dir' ? (opts.depth ? `directories (depth ${depth})` : 'directories') : 'files'}, ${kept} dependencies`
     + (kept < before ? ` (${before - kept} implied by others left out; allEdges to draw them)` : '')];
   const cycles = [...compSize.values()].filter((n) => n > 1).length;
   if (cycles) notes.push(`${cycles} import cycle${cycles > 1 ? 's' : ''} (highlighted)`);
